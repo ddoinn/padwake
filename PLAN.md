@@ -500,7 +500,12 @@ and let the player fix it with the pad. They run in order; D1, D2 and D5 touch `
 
 The game's Options menu gets "Change Program…": the folder's exes (2 levels down, as `pick_exe` looks), biggest first,
 each with its folder and size; A picks one and it's kept (a later scan doesn't pick again). The failed-launch menu
-offers it too. For store games that start through their launcher it isn't offered.
+offers it too. Store games start the way their store says, so they don't get it.
+- Done 2026-11-30: `library|programs` and `library|set_program` (only a program the folder offers; the game gets
+  `exeChosen`, which scans respect). The Options menu has "Change Program…" after Add to List…; the list shows each
+  exe as its path in the folder and its size, the current one ticked; A moves the tick and the menu stays, B goes back.
+  The failed-launch menu is Try Again, Change Program…, OK. `cargo test --lib --locked` and
+  `tools/app/checks/change-program.json` (8 asserts) pass; lists, display-profile and launch-failure still pass.
 
 ### Row D3: Release 0.4.2
 

@@ -77,6 +77,10 @@ export const host = {
     journal: () => call('library', 'journal'), // played or reviewed games, then removed ones (removedAt)
     review: (id, journal) => call('library', 'review', { id, journal }), // sets the whole journal; resolves with the game
     forget: id => call('library', 'forget', { id }), // a removed game leaves the journal, art and all
+    // Change Program (row D2), folder games only: the exes in its folder [{path, size}], biggest first; setProgram
+    // starts it from one of them from now on (the game gets exeChosen, and scans keep it) and resolves with the game
+    programs: id => call('library', 'programs', { id }),
+    setProgram: (id, path) => call('library', 'set_program', { id, path }),
     // your own lists (row B3), shared by everyone on the PC: [{id, name, games: [game ids, in the order added],
     // createdAt}], oldest first. A list keeps a game whose folder is gone. Names are trimmed, up to 32 characters and
     // not taken (any case): a refused one rejects with the reason. Changes resolve with every list (createList: with the
@@ -474,6 +478,26 @@ const MOCK = {
       const g = mockLibrary.find(x => x.id === id) ?? mockKept.find(x => x.id === id);
       if (!g) throw new Error(`no game ${id}`);
       g.journal = cleanJournal(journal);
+      emit('library', mockLibrary);
+      return g;
+    },
+    // Change Program (row D2): a folder game's exe, a bigger copy under a "Windows 7 fix" folder and a small launcher
+    programs: ({ id }) => {
+      const g = mockLibrary.find(x => x.id === id);
+      if (!g) throw new Error(`no game ${id}`);
+      if (g.store) throw new Error(`${g.name} starts through its store`);
+      const name = g.exe.split('\\').pop();
+      return [
+        { path: `${g.folder}\\_Windows 7 Fix\\dxvk-1.10.1\\${name}`, size: 20083552 },
+        { path: `${g.folder}\\${name}`, size: 19833344 },
+        { path: `${g.folder}\\Launcher.exe`, size: 2351104 },
+      ];
+    },
+    set_program: ({ id, path }) => {
+      const g = mockLibrary.find(x => x.id === id);
+      if (!g) throw new Error(`no game ${id}`);
+      g.exe = path;
+      g.exeChosen = true;
       emit('library', mockLibrary);
       return g;
     },

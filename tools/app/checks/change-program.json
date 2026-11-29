@@ -1,0 +1,20 @@
+[
+  {"wait": 1000},
+  {"eval": "__app.go('home', {focus: 'god-of-war'})"}, {"wait": 800},
+  {"key": "m"}, {"wait": 400},
+  {"assert": "__home.state().menu[4] === 'Add to List…' && __home.state().menu[5] === 'Change Program…'", "why": "a folder game's Options has Change Program…, after Add to List…"},
+  {"key": "ArrowDown"}, {"key": "ArrowDown"}, {"key": "ArrowDown"}, {"key": "ArrowDown"}, {"key": "ArrowDown"}, {"wait": 150},
+  {"key": "Enter"}, {"wait": 500},
+  {"assert": "document.querySelector('#screen-home .menu .head').textContent === 'Change Program' && JSON.stringify(__home.state().menu) === JSON.stringify(['_Windows 7 Fix\\\\dxvk-1.10.1\\\\GodofWar.exe  ·  20 MB', 'GodofWar.exe  ·  20 MB', 'Launcher.exe  ·  2 MB'])", "why": "its exes, biggest first, as paths in its folder with their size"},
+  {"assert": "document.querySelector('#screen-home .menu .item.chosen').textContent.startsWith('GodofWar.exe')", "why": "the one it starts from is ticked"},
+  {"shot": "change-program"},
+  {"key": "ArrowDown"}, {"key": "ArrowDown"}, {"wait": 150}, {"key": "Enter"}, {"wait": 500},
+  {"assert": "__mock.library.find(g => g.id === 'god-of-war').exe.endsWith('\\\\Launcher.exe') && __mock.library.find(g => g.id === 'god-of-war').exeChosen === true", "why": "A starts it from the picked one, chosen"},
+  {"assert": "document.querySelector('#screen-home .menu .item.chosen').textContent.startsWith('Launcher.exe') && __home.state().zone === 'menu'", "why": "the tick moves and the menu stays"},
+  {"key": "Escape"}, {"wait": 400},
+  {"assert": "document.querySelector('#screen-home .menu .item.focus').textContent === 'Change Program…'", "why": "B goes back to Options, on Change Program…"},
+  {"key": "Escape"}, {"wait": 400},
+  {"eval": "__mock.failLaunch('quit')"},
+  {"key": "Enter"}, {"wait": 2600},
+  {"assert": "JSON.stringify(__home.state().menu) === JSON.stringify(['Try Again', 'Change Program…', 'OK'])", "why": "a folder game that closed right away offers Change Program…"}
+]

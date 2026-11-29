@@ -87,6 +87,9 @@ pub struct Game {
     /// HowLongToBeat's main story, and when it was last looked up with no match (`None` = never)
     pub hltb_main_sec: Option<u64>,
     pub hltb_checked_at: Option<u64>,
+    /// the player chose `exe` (Change Program, row D2): scans keep it
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub exe_chosen: bool,
 }
 
 #[derive(Serialize, Deserialize, Clone, Default, Debug)]
@@ -249,6 +252,8 @@ pub fn plugin<R: Runtime>() -> TauriPlugin<R> {
             review,
             forget,
             recap,
+            programs,
+            set_program,
             collections::lists,
             collections::list_create,
             collections::list_rename,
@@ -309,6 +314,44 @@ async fn refresh(id: String) -> Result<Game, String> {
     })
     .await
     .map_err(|e| e.to_string())?
+}
+
+/// Row D2: the programs in a folder game's folder (`scan::programs`), biggest first, for Change Program. A store game
+/// starts the way its store says, so it has none to offer.
+#[tauri::command]
+async fn programs(id: String) -> Result<Vec<scan::Program>, String> {
+    let g = get(&id).ok_or_else(|| format!("no game {id}"))?;
+    if g.store.is_some() {
+        return Err(format!("{} starts through its store", g.name));
+    }
+    tauri::async_runtime::spawn_blocking(move || scan::programs(&g.folder)).await.map_err(|e| e.to_string())
+}
+
+/// Row D2: the game starts from `path` from now on, one of its `programs`; scans keep it. Resolves with the game; the
+/// `library` event follows.
+#[tauri::command]
+fn set_program(id: String, path: PathBuf) -> Result<Game, String> {
+    let g = get(&id).ok_or_else(|| format!("no game {id}"))?;
+    if g.store.is_some() {
+        return Err(format!("{} starts through its store", g.name));
+    }
+    // only a program the folder offers: in it, an exe, not an installer
+    if !scan::programs(&g.folder).iter().any(|p| p.path == path) {
+        return Err(format!("{} isn't a program in {}", path.display(), g.folder.display()));
+    }
+    set_exe(&id, path)
+}
+
+fn set_exe(id: &str, path: PathBuf) -> Result<Game, String> {
+    let mut guard = state();
+    let s = &mut *guard;
+    let g = s.games.iter_mut().find(|g| g.id == id).ok_or_else(|| format!("no game {id}"))?;
+    log(&format!("{id} starts from {} now (chosen; was {})", path.display(), g.exe.display()));
+    g.exe = path;
+    g.exe_chosen = true;
+    let g = g.clone();
+    changed(s);
+    Ok(g)
 }
 
 /// Checks the games folder now instead of at the next 30 s tick. Returns the list as it is.
