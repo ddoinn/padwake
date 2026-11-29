@@ -76,6 +76,23 @@ pub fn pick_exe(folder: &Path) -> Option<PathBuf> {
         .map(|p| p.path.clone())
 }
 
+/// The size of everything in `folder` and below it, in bytes (row D5: a folder still being copied).
+pub fn folder_bytes(folder: &Path) -> u64 {
+    let mut total = 0;
+    let mut dirs = vec![folder.to_path_buf()];
+    while let Some(dir) = dirs.pop() {
+        let Ok(entries) = std::fs::read_dir(&dir) else { continue };
+        for e in entries.flatten() {
+            match e.file_type() {
+                Ok(k) if k.is_dir() => dirs.push(e.path()),
+                Ok(k) if k.is_file() => total += e.metadata().map(|m| m.len()).unwrap_or(0),
+                _ => {}
+            }
+        }
+    }
+    total
+}
+
 /// True when the folder has files and none of them was created or changed within `quiet`. Copies keep their old
 /// modified time but get a new creation time, so both count.
 pub fn is_quiet(folder: &Path, now: SystemTime, quiet: Duration) -> bool {
@@ -382,6 +399,16 @@ mod tests {
         // a differently named exe further down still wins on size
         t.file("GoW/bin/game.exe", 5000);
         assert_eq!(pick_exe(&t.0.join("GoW")).unwrap(), t.0.join("GoW/bin/game.exe"));
+    }
+
+    #[test]
+    fn a_folder_being_copied_counts_every_file_below_it() {
+        let t = Tmp::new("bytes");
+        t.file("Copying/game.exe", 1000);
+        t.file("Copying/data/pak0.bin", 2500);
+        t.file("Copying/data/deep/more/pak1.bin", 500);
+        assert_eq!(folder_bytes(&t.0.join("Copying")), 4000);
+        assert_eq!(folder_bytes(&t.0.join("Missing")), 0);
     }
 
     #[test]

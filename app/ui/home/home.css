@@ -131,7 +131,10 @@
   margin-top: 27px; min-height: 42px; max-height: 84px; overflow: hidden; font-size: 30px; line-height: 42px; font-weight: 400;
 }
 #screen-home .hero.none .hero-text, #screen-home .hero.none .play, #screen-home .hero.none .more,
-#screen-home .hero.media .more { visibility: hidden; }
+#screen-home .hero.media .more, #screen-home .hero.copying .play, #screen-home .hero.copying .more { visibility: hidden; }
+/* row D5: a folder still being copied, nothing to play yet: its name dimmed on a darker placeholder; the focus ring
+   stays as bright as any tile's */
+#screen-home .tile.copying span { opacity: .55; }
 /* Play 172–505 × 836–906, radius 35; ••• Ø70 at 523–593; white at ≈7 % */
 #screen-home .play, #screen-home .more { position: absolute; top: 836px; height: 70px; border-radius: 35px; outline: 3px solid transparent; outline-offset: 3px; }
 #screen-home .play::before, #screen-home .more::before {

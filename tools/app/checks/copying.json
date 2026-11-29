@@ -1,0 +1,19 @@
+[
+  {"wait": 1000},
+  {"eval": "__mock.copying([{name: 'Hollow Knight Silksong', folder: 'W:\\\\games-test\\\\Hollow Knight Silksong', bytes: 18400000000}])"}, {"wait": 300},
+  {"eval": "__app.go('home', {focus: '#copying:W:\\\\games-test\\\\Hollow Knight Silksong'})"}, {"wait": 900},
+  {"assert": "__home.state().item === '#copying:W:\\\\games-test\\\\Hollow Knight Silksong'", "why": "a folder still being copied is a tile in the row"},
+  {"assert": "document.querySelectorAll('#screen-home .row .tile')[__home.state().index + 1]?.classList.contains('lib')", "why": "it sits just before Game Library"},
+  {"assert": "document.querySelectorAll('#screen-home .row .tile')[__home.state().index].classList.contains('copying')", "why": "dimmed: nothing to play yet"},
+  {"assert": "document.querySelector('#screen-home .hero .tagline').textContent === 'Copying  ·  18.4 GB' && getComputedStyle(document.querySelector('#screen-home .hero .play')).visibility === 'hidden'", "why": "the hero says how much is there, with no Play"},
+  {"shot": "copying-tile"},
+  {"eval": "window.__launches = __mock.playLog.launches.length"},
+  {"key": "Enter"}, {"wait": 600},
+  {"assert": "__mock.playLog.launches.length === window.__launches && __home.state().zone === 'row'", "why": "A starts nothing"},
+  {"key": "m"}, {"wait": 300},
+  {"assert": "__home.state().zone === 'row'", "why": "and has no Options menu"},
+  {"eval": "__mock.copying([{name: 'Hollow Knight Silksong', folder: 'W:\\\\games-test\\\\Hollow Knight Silksong', bytes: 19700000000}])"}, {"wait": 400},
+  {"assert": "document.querySelector('#screen-home .hero .tagline').textContent === 'Copying  ·  19.7 GB' && __home.state().item.startsWith('#copying:')", "why": "the size grows in place, the focus stays"},
+  {"eval": "__mock.copying([])"}, {"wait": 400},
+  {"assert": "![...document.querySelectorAll('#screen-home .row .tile')].some(t => t.classList.contains('copying'))", "why": "once it joins (or goes) the tile leaves"}
+]
