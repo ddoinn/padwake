@@ -191,11 +191,12 @@ host.on('game', ({ state }) => { if (state === 'launching') warm(); });
 // scrims), held until its frames run smooth again, so the raster and the compiles are done. Once per kind of card
 // (with or without art) per start. Resolves when it is popped.
 const warmedCards = new Set();
+const WARM_MAX = 1500; // ms a launch waits at most for the warm-up
 export function warmControlCenter(app, g) {
   const key = `${!!(g?.art?.background ?? g?.art?.tile)}|${!!g?.art?.tile}|${!!notices[0]?.tile}`;
   if (!g || warmedCards.has(key) || app.top?.id !== 'home') return Promise.resolve();
   warmedCards.add(key);
-  return app.push('control-center', { warm: { id: g.id, kind: 'game' } })
+  const warmed = app.push('control-center', { warm: { id: g.id, kind: 'game' } })
     .then(() => new Promise(done => {
       // at least 6 frames (the raster runs 2–4 frames in), then 3 in a row under 24 ms; 40 frames at most
       let n = 0, smooth = 0, last = performance.now();
@@ -206,7 +207,10 @@ export function warmControlCenter(app, g) {
         else requestAnimationFrame(frame);
       };
       requestAnimationFrame(frame);
-    }))
+    }));
+  // it's for looks, and the game waits on it: never longer than WARM_MAX. A page the browser treats as hidden gets no
+  // frames (a headless probe with the display asleep never launched); the warm screen goes either way (finally).
+  return Promise.race([warmed, new Promise(done => setTimeout(done, WARM_MAX))])
     .catch(() => warmedCards.delete(key))
     .finally(() => { if (app.top?.id === 'control-center' && app.top.el.classList.contains('warm')) app.pop(); });
 }
