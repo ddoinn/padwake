@@ -640,7 +640,8 @@ function fillHero(it) {
 
 function playtime(sec = 0) {
   if (!sec) return 'New';
-  const h = Math.floor(sec / 3600), m = Math.round((sec % 3600) / 60);
+  // whole minutes first, so 10 h 59.6 min is 11 h, not "10 h 60 min"
+  const min = Math.round(sec / 60), h = Math.floor(min / 60), m = min % 60;
   return h ? `${h} h ${m ? `${m} min ` : ''}played` : `${Math.max(1, m)} min played`;
 }
 

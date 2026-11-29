@@ -28,7 +28,8 @@ export const stars = n => Array.from({ length: 5 }, (_, i) => `<i class="star${i
 // "42 h 10 min", "25 min"
 export function hours(sec) {
   if (!sec) return '';
-  const h = Math.floor(sec / 3600), m = Math.round((sec % 3600) / 60);
+  // whole minutes first, so 10 h 59.6 min is 11 h, not "10 h 60 min"
+  const min = Math.round(sec / 60), h = Math.floor(min / 60), m = min % 60;
   return h ? `${h} h${m ? ` ${m} min` : ''}` : `${Math.max(1, m)} min`;
 }
 
