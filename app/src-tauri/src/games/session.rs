@@ -8,6 +8,9 @@
 //!   wait looks at the folder once a second; the launcher has no handle to wait on.
 //! - Closing asks first (WM_CLOSE to the session's top-level windows, like their X button), waits, then ends only
 //!   processes in the job or whose image is under the folder.
+//! - An exe that asks to run as administrator (error 740) starts through Windows' "runas" instead (`run_as_admin`):
+//!   Windows asks the player first. It runs outside the job, and Windows keeps a process that isn't elevated (Padwake)
+//!   from sending messages to an elevated game's windows or ending it, so Close Game may not close it; its own menu can.
 
 use std::os::windows::io::AsRawHandle;
 use std::os::windows::process::CommandExt;
@@ -83,6 +86,57 @@ pub struct Tracked {
 
 /// How often the launch wait looks at the folder.
 const APPEAR_POLL: Duration = Duration::from_secs(1);
+/// ERROR_ELEVATION_REQUIRED: the exe asks to run as administrator (its manifest, or "Run this program as an
+/// administrator" in its Compatibility settings), which CreateProcess can't do.
+const ELEVATION_REQUIRED: i32 = 740;
+/// ERROR_CANCELLED: the player said No to Windows' administrator prompt.
+const CANCELLED: u32 = 1223;
+
+/// Starts `cmd` the way its exe asks for: through Windows' "runas", which shows the administrator prompt (unless the
+/// PC's UAC settings skip it). This blocks until it is answered. An elevated process can't join our job, so the session
+/// waits on its handle and then on the folder, as for a child outside the job. Arguments are passed as one string:
+/// the launch's only arguments are a store's raw command line (GOG), which must not be quoted again.
+fn run_as_admin(cmd: &Command, job: Owned, port: Owned, folder: Option<PathBuf>) -> Result<Tracked, String> {
+    use windows::core::{w, HSTRING};
+    use windows::Win32::System::Com::{CoInitializeEx, CoUninitialize, COINIT_APARTMENTTHREADED, COINIT_DISABLE_OLE1DDE};
+    use windows::Win32::System::Threading::GetProcessId;
+    use windows::Win32::UI::Shell::{ShellExecuteExW, SEE_MASK_NOASYNC, SEE_MASK_NOCLOSEPROCESS, SHELLEXECUTEINFOW};
+    use windows::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
+    let file = HSTRING::from(cmd.get_program());
+    let params = HSTRING::from(cmd.get_args().map(|a| a.to_string_lossy()).collect::<Vec<_>>().join(" "));
+    let dir = cmd.get_current_dir().map(|d| HSTRING::from(d.as_os_str()));
+    // on a thread of its own with COM set up, as ShellExecute wants
+    let r = std::thread::spawn(move || unsafe {
+        let com = CoInitializeEx(None, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE);
+        let mut info = SHELLEXECUTEINFOW {
+            cbSize: std::mem::size_of::<SHELLEXECUTEINFOW>() as u32,
+            fMask: SEE_MASK_NOCLOSEPROCESS | SEE_MASK_NOASYNC,
+            lpVerb: w!("runas"),
+            lpFile: PCWSTR(file.as_ptr()),
+            lpParameters: if params.is_empty() { PCWSTR::null() } else { PCWSTR(params.as_ptr()) },
+            lpDirectory: dir.as_ref().map_or(PCWSTR::null(), |d| PCWSTR(d.as_ptr())),
+            nShow: SW_SHOWNORMAL.0,
+            ..Default::default()
+        };
+        let r = ShellExecuteExW(&mut info).map(|_| info.hProcess.0 as isize);
+        if com.is_ok() {
+            CoUninitialize();
+        }
+        r
+    })
+    .join()
+    .map_err(|_| "starting as administrator: the thread failed".to_string())?;
+    let process = match r {
+        Ok(h) if h != 0 => Owned(h),
+        Ok(_) => return Err("started as administrator, but Windows gave no process to track".into()),
+        Err(e) if e.code() == windows::core::HRESULT::from_win32(CANCELLED) => {
+            return Err("it needs administrator rights, and the prompt was declined".into())
+        }
+        Err(e) => return Err(format!("starting as administrator: {e}")),
+    };
+    let pid = unsafe { GetProcessId(process.get()) };
+    Ok(Tracked::new(job, port, false, Some(process), pid, folder))
+}
 
 impl Tracked {
     /// Spawns `cmd` suspended, puts it in a new job and lets it run. Its children join the job by themselves; a child
@@ -100,13 +154,17 @@ impl Tracked {
             limits.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_BREAKAWAY_OK;
             set_info(&job, JobObjectExtendedLimitInformation, &limits)?;
 
-            let child = cmd
+            let child = match cmd
                 .creation_flags(CREATE_SUSPENDED.0)
                 .stdin(Stdio::null())
                 .stdout(Stdio::null())
                 .stderr(Stdio::null())
                 .spawn()
-                .map_err(|e| e.to_string())?;
+            {
+                Ok(child) => child,
+                Err(e) if e.raw_os_error() == Some(ELEVATION_REQUIRED) => return run_as_admin(cmd, job, port, folder),
+                Err(e) => return Err(e.to_string()),
+            };
             let pid = child.id();
             let process = HANDLE(child.as_raw_handle() as _);
             let in_job = AssignProcessToJobObject(job.get(), process).is_ok();
