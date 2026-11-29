@@ -82,7 +82,7 @@ function recapAchievements() {
   }
 }
 
-function game({ id, kind, state, show, played }) {
+function game({ id, kind, state, show, played, failed }) {
   if (state === 'launching' || state === 'running') {
     Object.assign(session, { id, kind });
     // once per session (it gets both events); a recap left from this game's last session starts over
@@ -109,7 +109,8 @@ function game({ id, kind, state, show, played }) {
   if (state === 'exited') {
     dropPreStill();
     Object.assign(session, { id: null, kind: null, over: null, still: null, stillFull: null });
-    if (kind === 'game' && played != null && recap?.id === id) {
+    // a game that closed right away (`failed`) recorded nothing: no time, no trophies to tell
+    if (kind === 'game' && played != null && !failed && recap?.id === id) {
       recap.until = performance.now() + RECAP_READ_MS;
       recapPlayed(id, played, recap.numbers);
       recapAchievements(); // its read may have finished before this event

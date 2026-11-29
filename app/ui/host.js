@@ -226,6 +226,9 @@ function mockSyncStores() {
 }
 const mockSettings = { gamesRoot: 'W:\\games-test', rumble: true, uiSounds: true, music: true };
 let mockRunning = null;
+// the next launch fails as the host's would (tests: window.__mock.failLaunch(how)): 'admin' (a declined administrator
+// prompt) or 'error' reject the launch; 'quit' starts it and ends it by itself at once, as `failed`, recording nothing
+let mockFailNext = null;
 let mockSession = null;
 // what the page told the host for the session log (tools/app/checks/play-log.json): launches with `from`, top screens
 const mockPlayLog = { launches: [], screens: [] };
@@ -403,6 +406,16 @@ const MOCK = {
       if (!mockLibrary.some(g => g.id === id)) throw new Error(`no game ${id}`);
       mockPlayLog.launches.push({ id, from });
       if (mockRunning) throw new Error(`${mockRunning} is already running`);
+      const fail = mockFailNext;
+      mockFailNext = null;
+      if (fail === 'admin') throw new Error('it needs administrator rights, and the prompt was declined');
+      if (fail === 'error') throw new Error('The system cannot find the file specified. (os error 2)');
+      if (fail === 'quit') {
+        emit('game', { id, kind: 'game', state: 'launching' });
+        emit('game', { id, kind: 'game', state: 'running' });
+        setTimeout(() => emit('game', { id, kind: 'game', state: 'exited', front: 'game', played: 2, failed: true }), 300);
+        return null;
+      }
       mockRunning = id;
       mockSession = { id, startedAt: Date.now(), front: 'game' };
       emit('game', { id, kind: 'game', state: 'launching' });
@@ -858,6 +871,7 @@ if (isMock) window.__mock = { emit, library: mockLibrary, kept: mockKept, settin
 if (isMock) window.__mock.system = mockSystem; // Settings tests read the power log and the display trial
 if (isMock) window.__mock.cloud = mockCloud; // update and backup tests
 if (isMock) window.__mock.users = mockUsers; // users tests
+if (isMock) window.__mock.failLaunch = how => { mockFailNext = how; }; // launch-failure tests
 if (isMock) window.__mock.guideOverGame = mockGuideOverGame; // Control Center tests: Guide over a running game
 if (isMock) window.__mock.playLog = mockPlayLog; // the session log's launch places and top screens
 if (isMock) window.__mock.recaps = mockRecaps; // recap tests: each user's log

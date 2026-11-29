@@ -476,3 +476,43 @@ Decisions (2026-11-08, Madhav: "log everything you can so that we can make detai
     - Later (unchanged): rumble, light bar, gyro, touchpad (its click isn't mapped), battery, Joy-Cons as a pair, the
       Capture button, remapping. Steam's desktop layout, which types keys for a pad while Steam runs, can still double
       an Xbox or a PlayStation pad's presses.
+
+## Rows D (2026-11-30, Madhav: "Sure, that sounds fine")
+
+A game on the cloud PC opened its launch screen and went straight back to Home (PR #12: Sekiro asked for
+administrator, God of War's pick was a "Windows 7 fix" copy of its exe). These rows make a launch that fails say so,
+and let the player fix it with the pad. They run in order; D1, D2 and D5 touch `home.js`.
+
+### Row D1: Launch failures say what happened
+
+- A game that ends by itself within 10 s (`QUICK_QUIT`; not Close Game) didn't start: no playtime, last played,
+  trophies or session line, and `exited` carries `failed`. The page skips the session recap for it.
+- Home comes back on the game with its Options menu (the one "… is running" uses) titled "<game> closed right away",
+  "<game> needs administrator rights" (a declined prompt) or "<game> couldn't start" (any other error), with Try Again
+  and OK. No new look: the menu, its motion and its place are Home's.
+- Done when: `cargo test --lib --locked` passes with `a_game_that_ends_by_itself_within_seconds_didnt_start`;
+  `tools/app/checks/launch-failure.json` passes (all three titles, Try Again launches again, OK closes, nothing
+  recorded, no trophy toast); launch-screen, session-recap, trophies, play-log and switch-game still pass.
+- Done 2026-11-30: as above. The recap had predicted a session for a failed launch and showed "Bronze trophy:
+  Regular" (the 10th session) for a game that never started; it doesn't now.
+
+### Row D2: Change Program
+
+The game's Options menu gets "Change Program…": the folder's exes (2 levels down, as `pick_exe` looks), biggest first,
+each with its folder and size; A picks one and it's kept (a later scan doesn't pick again). The failed-launch menu
+offers it too. For store games that start through their launcher it isn't offered.
+
+### Row D3: Release 0.4.2
+
+PR #12, D1 and D2, through `tools/app/release.ps1`, smoke-tested from the downloaded bytes, then updated on the cloud
+PC and checked there.
+
+### Row D4: A look pass on the real PC
+
+Every screen at 1080p on the cloud PC (the real WebView2, GPU and art, not the mock in headless Edge), side by side
+with `ch-night/design/ps5/` keyframes; fix what differs. No new hues, icons or motion.
+
+### Row D5: "Installing…" tiles
+
+A folder in the games root that isn't quiet yet shows as a grey tile at the row's end, "Copying · <size>", growing as
+it's written, until it joins as a game. Nothing to launch on it.
