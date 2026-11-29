@@ -31,6 +31,7 @@ node tools/app/ui-probe.mjs --query "" tools/app/checks/update-toast.json
 node tools/app/ui-probe.mjs --query updated=1 tools/app/checks/updated-toast.json
 node tools/app/ui-probe.mjs --query "" tools/app/checks/start-cloud.json
 node tools/app/ui-probe.mjs --query "scene=home&gameMs=0" tools/app/checks/launch-screen.json
+node tools/app/ui-probe.mjs --query "scene=home&gameMs=0" tools/app/checks/launch-failure.json
 node tools/app/ui-probe.mjs --query "scene=home&gameMs=0" tools/app/checks/session-recap.json
 node tools/app/ui-probe.mjs --query "scene=home&gameMs=0" tools/app/checks/trophies.json
 node tools/app/ui-probe.mjs --query users=3 tools/app/checks/users.json

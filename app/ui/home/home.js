@@ -1683,15 +1683,16 @@ function launch(g, from) {
   return true;
 }
 
-// The game didn't start: Home is back, and a toast says so instead of the launch looking like nothing happened. The
-// host's reason is for the log; only a declined administrator prompt gets words of its own.
-function launchFailed(g, err) {
-  const admin = /administrator/i.test(String(err));
-  toast({
-    title: g.name,
-    message: admin ? 'Needs administrator rights to start.' : "Couldn't start.",
-    icon: g.art?.tile ? host.fileUrl(g.art.tile) : undefined,
-  });
+// The game didn't start: Home is back on it, and once its row is in (`reveal`) its Options menu opens, titled with
+// what happened, as "… is running" is; Try Again starts it again. `why`: the host's error (its words are for the log;
+// only a declined administrator prompt gets its own title), or 'quit' for a game that closed by itself at once (the
+// host's `failed`: nothing of it was recorded).
+function launchFailed(g, why) {
+  if (!g) return;
+  const title = why === 'quit' ? `${g.name} closed right away`
+    : /administrator/i.test(String(why)) ? `${g.name} needs administrator rights` : `${g.name} couldn't start`;
+  menuItems = [['Try Again', () => { closeMenu(); launch(g); }], ['OK', () => closeMenu()]];
+  setTimeout(() => { if (zone === 'row' && items[index]?.id === g.id) showMenu('row', title); }, 24 * FRAME);
 }
 
 // The launch screen while the game loads: Home's background art stays and slowly pushes in as the UI melts away, the
@@ -1781,7 +1782,7 @@ function focusItem(id) {
   if (i >= 0 && i !== index) { index = i; showNow(); }
 }
 
-function gameEvent({ id, state, front }) {
+function gameEvent({ id, state, front, failed }) {
   if (state === 'launching' || state === 'running') { running = id; markRunning(); }
   // Guide over the game: Home (dark since the launch) shows it focused when it comes in
   if (state === 'over') {
@@ -1792,6 +1793,7 @@ function gameEvent({ id, state, front }) {
     if (running === id) running = null;
     markRunning();
     returnHome(id, front === 'app');
+    if (failed) return launchFailed(games.find(x => x.id === id), 'quit');
     // Switch: the game the player picked starts now
     const next = switchTo && games.find(x => x.id === switchTo);
     switchTo = null;

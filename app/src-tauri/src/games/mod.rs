@@ -13,7 +13,8 @@
 //!   above the game and then send the `guide` event, so the page handles Guide as always. After a tap the window waits
 //!   (up to 200 ms) for the page's `over_ready`: the still decoded and on its stage, so the first frame shows the game.
 //! - `resume` sleeps the app and brings the game's window to the front; `close` asks the game to close and ends it
-//!   after 5 s. When the session ends: playtime and last played (`library::record_session`), then Home.
+//!   after 5 s. When the session ends: playtime and last played (`library::record_session`), then Home. A game that
+//!   ends by itself within `QUICK_QUIT` didn't start: nothing is recorded and `exited` says `failed` (row D1).
 //! - Row B1b: each session (games and media) logs a line in the player's `sessions.jsonl` with what it can learn
 //!   cheaply (`stats.rs`): where the time went, idle, launch time, where it was launched from, how it ended, the job's
 //!   CPU and memory, pad, display and power at start and end, Guide opens, screenshots, trophies and achievements.
@@ -47,6 +48,9 @@ use windows::Win32::UI::WindowsAndMessaging::{AllowSetForegroundWindow, ASFW_ANY
 
 /// Close Game asks first, then ends what is left after this long.
 pub const CLOSE_GRACE: Duration = Duration::from_secs(5);
+/// A game that ends by itself sooner than this didn't really start (a wrong exe, a missing runtime, a launcher that
+/// gave up): no playtime, trophies or session line, and the page says it closed right away.
+const QUICK_QUIT: Duration = Duration::from_secs(10);
 /// A launcher may update or sign in before it starts the game: the session waits this long for it.
 const LAUNCHER_GRACE: Duration = Duration::from_secs(120);
 
@@ -133,6 +137,9 @@ struct GameEvent<'a> {
     /// on "exited" of a session that ran: how long, in seconds (the page's session recap)
     #[serde(skip_serializing_if = "Option::is_none")]
     played: Option<u64>,
+    /// on "exited" of a game that ended by itself within `QUICK_QUIT`: true, and nothing was recorded
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    failed: bool,
 }
 
 /// Where a launch came from, as the page says it; anything else isn't logged.
@@ -141,7 +148,7 @@ pub fn launched_from(from: Option<String>) -> Option<String> {
 }
 
 fn emit<R: Runtime>(app: &AppHandle<R>, id: &str, kind: Kind, state: &str, show: Option<&str>) {
-    let _ = app.emit("game", GameEvent { id, kind, state, show, front: None, played: None });
+    let _ = app.emit("game", GameEvent { id, kind, state, show, front: None, played: None, failed: false });
 }
 
 /// What `games|session` returns.
@@ -542,7 +549,12 @@ fn end<R: Runtime>(app: &AppHandle<R>) {
     }
     // the exact line first: if Padwake stops from here on, the next start counts it (unless it was) and logs it
     crate::library::save_open_session(&l.user, &entry);
+    let failed = quick_quit(l.kind, l.closing, now.saturating_duration_since(l.started));
     let recorded = match l.kind {
+        Kind::Game if failed => {
+            log(&format!("{} ended by itself after {secs} s: it didn't start, nothing recorded", l.id));
+            false
+        }
         Kind::Game => match crate::library::record_session(&l.id, secs, entry.end) {
             Some(trophies) => {
                 entry.trophies = trophies;
@@ -562,7 +574,7 @@ fn end<R: Runtime>(app: &AppHandle<R>) {
     backdrop::clear();
     window::on_top(app, false);
     wake(app);
-    let _ = app.emit("game", GameEvent { id: &l.id, kind: l.kind, state: "exited", show: None, front: Some(l.front), played: Some(secs) });
+    let _ = app.emit("game", GameEvent { id: &l.id, kind: l.kind, state: "exited", show: None, front: Some(l.front), played: Some(secs), failed });
     if !recorded {
         crate::library::drop_open_session(&l.user, &entry);
         return;
@@ -574,6 +586,11 @@ fn end<R: Runtime>(app: &AppHandle<R>) {
         }
     }
     crate::library::log_session(&l.user, &entry);
+}
+
+/// A game that ended by itself (not Close Game) within `QUICK_QUIT` of its start didn't really start.
+fn quick_quit(kind: Kind, closing: bool, ran: Duration) -> bool {
+    kind == Kind::Game && !closing && ran < QUICK_QUIT
 }
 
 /// A screenshot of the session `id` was saved (`capture.rs`).
@@ -772,6 +789,15 @@ mod tests {
         let (how, appear) = how_to_start(&game(None)).unwrap();
         assert!(matches!(how, How::Run(ref c) if c.get_args().count() == 0) && appear.is_none());
         assert!(how_to_start(&Game { exe: PathBuf::new(), ..game(None) }).is_err(), "nothing to start");
+    }
+
+    #[test]
+    fn a_game_that_ends_by_itself_within_seconds_didnt_start() {
+        // God of War's wrong exe: up, full screen, gone after 2-4 s
+        assert!(quick_quit(Kind::Game, false, Duration::from_secs(3)));
+        assert!(!quick_quit(Kind::Game, false, QUICK_QUIT), "10 s and more is a session");
+        assert!(!quick_quit(Kind::Game, true, Duration::from_secs(3)), "Close Game ended it");
+        assert!(!quick_quit(Kind::Media, false, Duration::from_secs(3)), "media isn't a game");
     }
 
     #[test]

@@ -1,0 +1,23 @@
+[
+  {"wait": 1000},
+  {"eval": "__app.go('home', {focus: 'hades'})"}, {"wait": 800},
+  {"eval": "window.__before = __mock.library.find(g => g.id === 'hades').sessions"},
+  {"eval": "__mock.failLaunch('quit')"},
+  {"key": "Enter"}, {"wait": 2600},
+  {"assert": "__app.top.id === 'home' && __home.state().item === 'hades'", "why": "a game that closed right away brings Home back on it"},
+  {"assert": "document.querySelector('#screen-home .menu .head').textContent === 'Hades closed right away' && [...document.querySelectorAll('#screen-home .menu .item')].map(e => e.textContent).join('|') === 'Try Again|OK'", "why": "its menu says what happened and offers Try Again"},
+  {"assert": "__mock.library.find(g => g.id === 'hades').sessions === window.__before", "why": "nothing was recorded"},
+  {"assert": "![...document.querySelectorAll('.toast-msg')].some(e => /trophy/.test(e.textContent))", "why": "no session recap or trophy for a game that didn't start"},
+  {"shot": "launch-closed-right-away"},
+  {"eval": "__mock.failLaunch('admin')"},
+  {"key": "Enter"}, {"wait": 2600},
+  {"assert": "document.querySelector('#screen-home .menu .head').textContent === 'Hades needs administrator rights'", "why": "Try Again launches again; a declined administrator prompt gets its own title"},
+  {"shot": "launch-needs-admin"},
+  {"key": "ArrowDown"}, {"wait": 150}, {"key": "Enter"}, {"wait": 400},
+  {"assert": "getComputedStyle(document.querySelector('#screen-home .menu')).visibility === 'hidden' && __home.state().item === 'hades'", "why": "OK closes the menu, Hades stays focused"},
+  {"eval": "__mock.failLaunch('error')"},
+  {"key": "Enter"}, {"wait": 2600},
+  {"assert": "document.querySelector('#screen-home .menu .head').textContent === \"Hades couldn't start\"", "why": "any other error: couldn't start"},
+  {"key": "Enter"}, {"wait": 2600},
+  {"assert": "__mock.library.find(g => g.id === 'hades').sessions > window.__before || document.querySelector('#screen-home .navy').classList.contains('loading')", "why": "Try Again with nothing failing launches the game"}
+]
