@@ -196,12 +196,13 @@ pub fn start<R: Runtime>(
     from: Option<String>,
 ) -> Result<(), String> {
     let started = Instant::now();
+    if let Some(other) = live().as_ref() {
+        return Err(format!("{} is already running", other.name));
+    }
+    // started without holding LIVE: a game that asks to run as administrator waits here on Windows' prompt, and the
+    // pad thread and the library look at LIVE meanwhile. The page is busy launching, so nothing else starts.
+    emit(app, id, kind, "launching", None);
     let tracked = {
-        let mut live = live();
-        if let Some(other) = live.as_ref() {
-            return Err(format!("{} is already running", other.name));
-        }
-        emit(app, id, kind, "launching", None);
         let spawned = match how {
             How::Run(mut cmd) => Tracked::spawn(&mut cmd, folder),
             How::Open(uri) => folder.ok_or_else(|| "a link needs a folder to track".to_string()).and_then(|f| Tracked::open(&uri, f)),
@@ -223,7 +224,7 @@ pub fn start<R: Runtime>(
             let _ = AllowSetForegroundWindow(ASFW_ANY);
         }
         let started_at = now_ms();
-        *live = Some(Live {
+        *live() = Some(Live {
             kind,
             id: id.to_string(),
             name: name.to_string(),

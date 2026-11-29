@@ -29,10 +29,13 @@ fn skip_dir(dir_name: &str) -> bool {
     SKIP_DIRS.contains(&dir_name.to_lowercase().as_str())
 }
 
-/// The game's exe: the biggest .exe in the folder or 2 levels below it that isn't an installer, redist or tool.
+/// The game's exe: the biggest .exe in the folder or 2 levels below it that isn't an installer, redist or tool. An exe
+/// with the same name as one nearer the top is a copy (a "Windows 7 fix", a mod, a backup) and doesn't count, however
+/// big it is: God of War's repack keeps bigger `GoW.exe` copies under `_Windows 7 Fix\dxvk-1.10.1\` that quit at once.
 pub fn pick_exe(folder: &Path) -> Option<PathBuf> {
-    let mut best: Option<(u64, PathBuf)> = None;
-    let mut dirs = vec![(folder.to_path_buf(), 0)];
+    // per lower-case name, the copy nearest the top: (depth, size, path)
+    let mut nearest: HashMap<String, (u32, u64, PathBuf)> = HashMap::new();
+    let mut dirs = vec![(folder.to_path_buf(), 0u32)];
     while let Some((dir, depth)) = dirs.pop() {
         let Ok(entries) = std::fs::read_dir(&dir) else { continue };
         for e in entries.flatten() {
@@ -44,18 +47,21 @@ pub fn pick_exe(folder: &Path) -> Option<PathBuf> {
                 }
             } else if kind.is_file() && name.to_lowercase().ends_with(".exe") && !skip_exe(&name) {
                 let size = e.metadata().map(|m| m.len()).unwrap_or(0);
+                let path = e.path();
                 // ties go to the shorter path, so the pick doesn't depend on read_dir order
-                let better = match &best {
-                    None => true,
-                    Some((s, p)) => size > *s || (size == *s && e.path() < *p),
-                };
-                if better {
-                    best = Some((size, e.path()));
+                match nearest.get(&name.to_lowercase()) {
+                    Some((d, _, p)) if *d < depth || (*d == depth && *p <= path) => {}
+                    _ => {
+                        nearest.insert(name.to_lowercase(), (depth, size, path));
+                    }
                 }
             }
         }
     }
-    best.map(|(_, p)| p)
+    nearest
+        .into_values()
+        .max_by(|(_, sa, pa), (_, sb, pb)| sa.cmp(sb).then_with(|| pb.cmp(pa)))
+        .map(|(_, _, p)| p)
 }
 
 /// True when the folder has files and none of them was created or changed within `quiet`. Copies keep their old
@@ -129,6 +135,12 @@ impl Pass {
     }
 }
 
+/// True if `old` has `new`'s file name and sits deeper: a copy `pick_exe` now passes over for `new`.
+fn is_copy_of(old: &Path, new: &Path) -> bool {
+    let name = |p: &Path| p.file_name().map(|n| n.to_string_lossy().to_lowercase());
+    name(old).is_some() && name(old) == name(new) && old.components().count() > new.components().count()
+}
+
 /// True if `inner` is `outer` or inside it.
 fn within(inner: &Path, outer: &Path) -> bool {
     let (i, o) = (key(inner), key(outer));
@@ -138,7 +150,7 @@ fn within(inner: &Path, outer: &Path) -> bool {
 /// Matches the folders and the store games against the library. Known folders keep their entry (and id); quiet new
 /// folders with an exe join, taking back the id, playtime and journal of a game that was removed from the same folder
 /// (`kept`); entries whose folder is gone leave. An unplayed game's exe is picked again, as sync.ps1 does for games
-/// added mid-install. Store games (`stores.rs`) join at once, since their launcher says they are installed, and leave
+/// added mid-install; a played game's only when its exe is a copy further down of the one picked now. Store games (`stores.rs`) join at once, since their launcher says they are installed, and leave
 /// when it no longer lists them; a games-root folder that is or holds a store game's folder is left to the store.
 pub fn pass(known: &[Game], kept: &[Game], folders: &[PathBuf], stores: &[Installed], now: SystemTime, quiet: Duration) -> Pass {
     let mut by_folder: HashMap<String, &Game> = known.iter().map(|g| (key(&g.folder), g)).collect();
@@ -150,11 +162,11 @@ pub fn pass(known: &[Game], kept: &[Game], folders: &[PathBuf], stores: &[Instal
     for folder in folders {
         if let Some(g) = by_folder.remove(&key(folder)) {
             let mut g = g.clone();
-            if g.playtime_sec == 0 && g.last_played.is_none() {
-                if let Some(exe) = pick_exe(folder).filter(|e| *e != g.exe) {
-                    g.exe = exe;
-                    p.exe_changed.push(g.id.clone());
-                }
+            let unplayed = g.playtime_sec == 0 && g.last_played.is_none();
+            // a played game keeps its exe, unless that exe is a copy further down of the one picked now (an older pick)
+            if let Some(exe) = pick_exe(folder).filter(|e| *e != g.exe && (unplayed || is_copy_of(&g.exe, e))) {
+                g.exe = exe;
+                p.exe_changed.push(g.id.clone());
             }
             // a store game whose store was turned off, in the games folder: it starts from its exe now
             if g.store.take().is_some() && !p.exe_changed.contains(&g.id) {
@@ -346,6 +358,20 @@ mod tests {
     }
 
     #[test]
+    fn a_bigger_copy_of_the_exe_further_down_is_not_the_game() {
+        // God of War's repack: the real GoW.exe at the top, bigger "Windows 7 fix" copies that quit at once below it
+        let t = Tmp::new("exe-copy");
+        t.file("GoW/GoW.exe", 1983);
+        t.file("GoW/_Windows 7 Fix/dxvk-1.10.1/GoW.exe", 2008);
+        t.file("GoW/_Windows 7 Fix/dxvk-async-1.10.1/GoW.exe", 2008);
+        t.file("GoW/exec/crs-handler.exe", 102);
+        assert_eq!(pick_exe(&t.0.join("GoW")).unwrap(), t.0.join("GoW/GoW.exe"));
+        // a differently named exe further down still wins on size
+        t.file("GoW/bin/game.exe", 5000);
+        assert_eq!(pick_exe(&t.0.join("GoW")).unwrap(), t.0.join("GoW/bin/game.exe"));
+    }
+
+    #[test]
     fn a_new_folder_joins_after_its_quiet_time() {
         let t = Tmp::new("quiet");
         let q = Duration::from_secs(180);
@@ -488,6 +514,28 @@ mod tests {
         let hades = installed(StoreName::Steam, "1145360", "Hades", t.0.join(r"common\Hades"));
         let p = pass(&known, &[], &root, &[hades], SystemTime::now(), Duration::ZERO);
         assert_eq!((p.games[0].steam_app_id, p.games[0].synced_at), (Some(1145360), None), "Steam's app, fetched again");
+    }
+
+    #[test]
+    fn a_played_game_on_a_copy_of_its_exe_moves_to_the_real_one() {
+        let t = Tmp::new("repick");
+        t.file("Games/GoW/GoW.exe", 1983);
+        t.file("Games/GoW/_Windows 7 Fix/dxvk-1.10.1/GoW.exe", 2008);
+        t.file("Games/Other/Other.exe", 10);
+        let root = folders(&t.0.join("Games")).unwrap();
+        let mut known = pass(&[], &[], &root, &[], SystemTime::now(), Duration::ZERO).games;
+        for g in &mut known {
+            g.playtime_sec = 6;
+            g.last_played = Some(1);
+        }
+        // the older pick: the bigger copy under the fix folder; Other's own exe is a different, smaller one
+        let gow = known.iter_mut().find(|g| g.id == "gow").unwrap();
+        gow.exe = t.0.join(r"Games\GoW\_Windows 7 Fix\dxvk-1.10.1\GoW.exe");
+        let other = known.iter_mut().find(|g| g.id == "other").unwrap();
+        other.exe = t.0.join(r"Games\Other\Launcher.exe");
+        let p = pass(&known, &[], &root, &[], SystemTime::now(), Duration::ZERO);
+        assert_eq!(p.exe_changed, ["gow"], "a played game keeps an exe that isn't a copy");
+        assert_eq!(p.games.iter().find(|g| g.id == "gow").unwrap().exe, t.0.join(r"Games\GoW\GoW.exe"));
     }
 
     #[test]

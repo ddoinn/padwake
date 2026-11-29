@@ -1677,10 +1677,21 @@ function launch(g, from) {
   launchTimer = setTimeout(() => {
     warm = warmControlCenter(app, g);
     launchTimer = setTimeout(() => warm.then(() => {
-      if (zone === 'busy') host.games.launch(g.id, origin).catch(err => { console.warn('launch', err); returnHome(); });
+      if (zone === 'busy') host.games.launch(g.id, origin).catch(err => { console.warn('launch', err); returnHome(g.id); launchFailed(g, err); });
     }), 29 * FRAME);
   }, 11 * FRAME);
   return true;
+}
+
+// The game didn't start: Home is back, and a toast says so instead of the launch looking like nothing happened. The
+// host's reason is for the log; only a declined administrator prompt gets words of its own.
+function launchFailed(g, err) {
+  const admin = /administrator/i.test(String(err));
+  toast({
+    title: g.name,
+    message: admin ? 'Needs administrator rights to start.' : "Couldn't start.",
+    icon: g.art?.tile ? host.fileUrl(g.art.tile) : undefined,
+  });
 }
 
 // The launch screen while the game loads: Home's background art stays and slowly pushes in as the UI melts away, the
