@@ -1418,6 +1418,7 @@ function openMenu(from, focus = 0) {
     ['Journal', () => { closeMenu(); app.push('journal', { id: g.id }); }],
     ['Display for This Game', () => displayMenu(g)],
     ['Add to List…', () => listMenu(g)],
+    ...(g.store ? [] : [['Change Program…', () => programMenu(g)]]),
     ['Refresh art', () => { closeMenu(); host.library.refresh?.(g.id).catch(e => console.warn('refresh', e)); }],
     ...(running === g.id ? [['Close Game', () => { closeMenu(); host.games.close?.(g.id).catch(e => console.warn('close', e)); }]] : []),
   ];
@@ -1545,6 +1546,28 @@ function hdrMenu(g) {
   menuItems = [['Use PC Setting', () => pick(null), p.hdr == null], ['On', () => pick(true), p.hdr === true], ['Off', () => pick(false), p.hdr === false]];
   return showMenu(menuFrom, 'HDR', { back: () => displayMenu(g, 1), focus: menuItems.findIndex(m => m[2]) });
 }
+
+// ---------- Change Program… (row D2) ----------
+// A folder game's exes (host.library.programs: in its folder or 2 below, biggest first), each as its path in the
+// folder and its size, the one it starts from ticked. A starts it from that one from now on (scans keep it) and the
+// menu stays. Store games start the way their store says, so they don't get it. B goes back to the Options menu.
+async function programMenu(g, focus = 0, exe = g.exe) {
+  const from = menuFrom;
+  const list = await Promise.resolve(host.library.programs(g.id)).catch(e => { console.warn('programs', e); return null; });
+  if (!list || zone !== 'menu' || menuFrom !== from) return;
+  menuItems = list.length
+    ? list.map((p, i) => [`${inFolder(g, p.path)}  ·  ${megabytes(p.size)}`, () => pickProgram(g, p, i), p.path === exe])
+    : [['No programs in its folder', () => {}]];
+  showMenu(from, 'Change Program', { back: () => openMenu(from, from === 'row' ? 5 : 4), focus });
+}
+
+async function pickProgram(g, p, i) {
+  const now = await Promise.resolve(host.library.setProgram(g.id, p.path)).catch(e => { console.warn('program', e); return null; });
+  return programMenu(g, i, now?.exe ?? g.exe);
+}
+
+const inFolder = (g, path) => (path.toLowerCase().startsWith(`${g.folder.toLowerCase()}\\`) ? path.slice(g.folder.length + 1) : path);
+const megabytes = n => (n >= 1e9 ? `${(n / 1e9).toFixed(1)} GB` : `${Math.max(1, Math.round(n / 1e6))} MB`);
 
 // ---------- Add to List… (row B3) ----------
 // Your own lists, shared by everyone on the PC (src-tauri/src/library/collections.rs), each ticked when the game is in
@@ -1691,7 +1714,12 @@ function launchFailed(g, why) {
   if (!g) return;
   const title = why === 'quit' ? `${g.name} closed right away`
     : /administrator/i.test(String(why)) ? `${g.name} needs administrator rights` : `${g.name} couldn't start`;
-  menuItems = [['Try Again', () => { closeMenu(); launch(g); }], ['OK', () => closeMenu()]];
+  menuItems = [
+    ['Try Again', () => { closeMenu(); launch(g); }],
+    // the wrong exe is the usual reason a folder game closes right away (row D2)
+    ...(g.store ? [] : [['Change Program…', () => programMenu(g)]]),
+    ['OK', () => closeMenu()],
+  ];
   setTimeout(() => { if (zone === 'row' && items[index]?.id === g.id) showMenu('row', title); }, 24 * FRAME);
 }
 

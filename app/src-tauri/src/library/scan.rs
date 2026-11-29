@@ -3,6 +3,7 @@
 
 use super::stores::Installed;
 use super::Game;
+use serde::Serialize;
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime};
@@ -29,12 +30,21 @@ fn skip_dir(dir_name: &str) -> bool {
     SKIP_DIRS.contains(&dir_name.to_lowercase().as_str())
 }
 
-/// The game's exe: the biggest .exe in the folder or 2 levels below it that isn't an installer, redist or tool. An exe
-/// with the same name as one nearer the top is a copy (a "Windows 7 fix", a mod, a backup) and doesn't count, however
-/// big it is: God of War's repack keeps bigger `GoW.exe` copies under `_Windows 7 Fix\dxvk-1.10.1\` that quit at once.
-pub fn pick_exe(folder: &Path) -> Option<PathBuf> {
-    // per lower-case name, the copy nearest the top: (depth, size, path)
-    let mut nearest: HashMap<String, (u32, u64, PathBuf)> = HashMap::new();
+/// A program in a game's folder: an exe in it or up to 2 levels below that isn't an installer, redist or tool.
+#[derive(Serialize, Clone, Debug, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct Program {
+    pub path: PathBuf,
+    pub size: u64,
+    /// folders below the game's (0: at its top)
+    #[serde(skip)]
+    pub depth: u32,
+}
+
+/// The folder's programs (`Program`), biggest first; ties go to the shorter path, so the order doesn't depend on
+/// read_dir. `pick_exe` picks from them and Change Program (row D2) offers them.
+pub fn programs(folder: &Path) -> Vec<Program> {
+    let mut out = Vec::new();
     let mut dirs = vec![(folder.to_path_buf(), 0u32)];
     while let Some((dir, depth)) = dirs.pop() {
         let Ok(entries) = std::fs::read_dir(&dir) else { continue };
@@ -46,22 +56,24 @@ pub fn pick_exe(folder: &Path) -> Option<PathBuf> {
                     dirs.push((e.path(), depth + 1));
                 }
             } else if kind.is_file() && name.to_lowercase().ends_with(".exe") && !skip_exe(&name) {
-                let size = e.metadata().map(|m| m.len()).unwrap_or(0);
-                let path = e.path();
-                // ties go to the shorter path, so the pick doesn't depend on read_dir order
-                match nearest.get(&name.to_lowercase()) {
-                    Some((d, _, p)) if *d < depth || (*d == depth && *p <= path) => {}
-                    _ => {
-                        nearest.insert(name.to_lowercase(), (depth, size, path));
-                    }
-                }
+                out.push(Program { path: e.path(), size: e.metadata().map(|m| m.len()).unwrap_or(0), depth });
             }
         }
     }
-    nearest
-        .into_values()
-        .max_by(|(_, sa, pa), (_, sb, pb)| sa.cmp(sb).then_with(|| pb.cmp(pa)))
-        .map(|(_, _, p)| p)
+    out.sort_by(|a, b| b.size.cmp(&a.size).then_with(|| a.path.cmp(&b.path)));
+    out
+}
+
+/// The game's exe: the biggest of the folder's programs. An exe with the same name as one nearer the top is a copy (a
+/// "Windows 7 fix", a mod, a backup) and doesn't count, however big it is: God of War's repack keeps bigger `GoW.exe`
+/// copies under `_Windows 7 Fix\dxvk-1.10.1\` that quit at once.
+pub fn pick_exe(folder: &Path) -> Option<PathBuf> {
+    let all = programs(folder);
+    let name = |p: &Path| p.file_name().map(|n| n.to_string_lossy().to_lowercase());
+    // biggest first, so the first with no same-named program nearer the top wins
+    all.iter()
+        .find(|p| !all.iter().any(|q| q.depth < p.depth && name(&q.path) == name(&p.path)))
+        .map(|p| p.path.clone())
 }
 
 /// True when the folder has files and none of them was created or changed within `quiet`. Copies keep their old
@@ -163,8 +175,9 @@ pub fn pass(known: &[Game], kept: &[Game], folders: &[PathBuf], stores: &[Instal
         if let Some(g) = by_folder.remove(&key(folder)) {
             let mut g = g.clone();
             let unplayed = g.playtime_sec == 0 && g.last_played.is_none();
-            // a played game keeps its exe, unless that exe is a copy further down of the one picked now (an older pick)
-            if let Some(exe) = pick_exe(folder).filter(|e| *e != g.exe && (unplayed || is_copy_of(&g.exe, e))) {
+            // a played game keeps its exe, unless that exe is a copy further down of the one picked now (an older pick);
+            // one the player chose (Change Program, row D2) stays
+            if let Some(exe) = pick_exe(folder).filter(|e| *e != g.exe && !g.exe_chosen && (unplayed || is_copy_of(&g.exe, e))) {
                 g.exe = exe;
                 p.exe_changed.push(g.id.clone());
             }
@@ -536,6 +549,24 @@ mod tests {
         let p = pass(&known, &[], &root, &[], SystemTime::now(), Duration::ZERO);
         assert_eq!(p.exe_changed, ["gow"], "a played game keeps an exe that isn't a copy");
         assert_eq!(p.games.iter().find(|g| g.id == "gow").unwrap().exe, t.0.join(r"Games\GoW\GoW.exe"));
+    }
+
+    #[test]
+    fn programs_are_the_folders_exes_biggest_first_and_a_chosen_one_stays() {
+        let t = Tmp::new("programs");
+        t.file("Games/GoW/GoW.exe", 1983);
+        t.file("Games/GoW/_Windows 7 Fix/dxvk-1.10.1/GoW.exe", 2008);
+        t.file("Games/GoW/unins000.exe", 9000); // never a program
+        t.file("Games/GoW/a/b/c/deep.exe", 9000); // too deep
+        let list: Vec<_> = programs(&t.0.join(r"Games\GoW")).into_iter().map(|p| (p.path, p.size)).collect();
+        assert_eq!(list, [(t.0.join(r"Games\GoW\_Windows 7 Fix\dxvk-1.10.1\GoW.exe"), 2008), (t.0.join(r"Games\GoW\GoW.exe"), 1983)]);
+        // the player chose the fix's copy: unplayed or not, a scan keeps it
+        let root = folders(&t.0.join("Games")).unwrap();
+        let mut known = pass(&[], &[], &root, &[], SystemTime::now(), Duration::ZERO).games;
+        known[0].exe = t.0.join(r"Games\GoW\_Windows 7 Fix\dxvk-1.10.1\GoW.exe");
+        known[0].exe_chosen = true;
+        let p = pass(&known, &[], &root, &[], SystemTime::now(), Duration::ZERO);
+        assert!(p.exe_changed.is_empty() && p.games[0].exe == known[0].exe, "a chosen exe stays");
     }
 
     #[test]
