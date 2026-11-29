@@ -83,6 +83,7 @@ let app, host, root;
 const $ = {};                 // named elements
 let tab = 'games';
 let games = [], media = [];
+let copying = [];              // row D5: new folders still being written, as Copying tiles before Game Library
 let items = [];               // the row: {kind: 'game' | 'library' | 'media', id, name, tile, g}
 let tiles = [];
 let index = 0;
@@ -157,6 +158,9 @@ export default {
     users.ready.then(drawUser);
 
     host.on('library', list => setGames(list));
+    const setCopying = list => { copying = list ?? []; if (tab === 'games') setItems(); };
+    host.on('copying', setCopying);
+    Promise.resolve(host.library.copying?.()).then(list => { if (list?.length) setCopying(list); }).catch(() => {});
     host.on('settings', s => { profiles = s?.displayProfiles ?? {}; drawProfile(); });
     Promise.resolve(host.settings.get()).then(s => { profiles = s?.displayProfiles ?? {}; drawProfile(); }).catch(() => {});
     host.on('game', gameEvent);
@@ -226,6 +230,7 @@ function setItems(focused = items[index]?.id) {
   const played = sorted(games, 'played');
   items = tab === 'games'
     ? [...played.map(g => ({ kind: 'game', id: g.id, name: g.name, tile: g.art?.tile, g })),
+      ...copying.map(c => ({ kind: 'copying', id: `#copying:${c.folder}`, name: c.name, c })),
       { kind: 'library', id: '#library', name: 'Game Library' }]
     : media.map(m => ({ kind: 'media', id: m.id, name: m.name, tile: m.art?.tile, g: m }));
   index = Math.max(0, items.findIndex(it => it.id === focused));
@@ -242,6 +247,11 @@ function tileEl(it, i) {
   if (it.kind === 'library') {
     t.classList.add('lib');
     t.innerHTML = ICONS.library;
+  } else if (it.kind === 'copying') {
+    // row D5: the grey placeholder with its name, darker and dimmed (home.css): there's nothing to play yet
+    placeholder(t, it.id, it.name);
+    t.style.background = tint(it.id, 24, 12, 145);
+    t.classList.add('copying');
   } else if (it.tile) {
     const src = host.fileUrl(it.tile);
     t.style.backgroundImage = `url("${src}")`;
@@ -531,6 +541,7 @@ function activate() {
   const it = items[index];
   if (!it) return false;
   if (it.kind === 'library') { holdPreview(); app.go('library'); return true; }
+  if (it.kind === 'copying') return true; // row D5: nothing to start until it joins
   if (it.kind === 'media') return host.media.open ? (host.media.open(it.id, 'home').catch(e => console.warn('media', e)), true) : false;
   return launch(it.g);
 }
@@ -616,9 +627,11 @@ function fillHero(it) {
   }
   else logo.textContent = it && it.kind !== 'library' ? it.name : '';
   logo.classList.toggle('wordmark', !logoArt);
-  $.hero.querySelector('.tagline').textContent = g?.tagline ?? (it?.kind === 'media' ? it.g?.tagline ?? '' : '');
+  $.hero.querySelector('.tagline').textContent = g?.tagline
+    ?? (it?.kind === 'media' ? it.g?.tagline ?? '' : it?.kind === 'copying' ? `Copying  ·  ${megabytes(it.c.bytes)}` : '');
   $.hero.classList.toggle('none', !it || it.kind === 'library');
   $.hero.classList.toggle('media', it?.kind === 'media');
+  $.hero.classList.toggle('copying', it?.kind === 'copying');
   playLabel(it);
   // box art: the cover, with playtime and last played where the PS5 has its chip and price
   $.box.hidden = !g;

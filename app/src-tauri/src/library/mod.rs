@@ -227,6 +227,30 @@ struct Saved {
 static STATE: Mutex<Saved> = Mutex::new(Saved { games: Vec::new(), kept: Vec::new(), user: String::new() });
 /// Sends the list to the page (app) or prints it (`--watch`).
 static NOTIFY: OnceLock<Box<dyn Fn(&[Game]) + Send + Sync>> = OnceLock::new();
+
+/// Row D5: a new folder in the games folder that is still being written (not quiet yet), and its size so far. Home
+/// shows it as a "Copying" tile until it joins.
+#[derive(Serialize, Clone, Debug, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct Copying {
+    pub name: String,
+    pub folder: PathBuf,
+    pub bytes: u64,
+}
+static COPYING: Mutex<Vec<Copying>> = Mutex::new(Vec::new());
+static NOTIFY_COPYING: OnceLock<Box<dyn Fn(&[Copying]) + Send + Sync>> = OnceLock::new();
+
+/// The folders being written now, as the last pass saw them; the `copying` event follows a change.
+fn set_copying(now: Vec<Copying>) {
+    let mut cur = COPYING.lock().unwrap_or_else(|e| e.into_inner());
+    if *cur == now {
+        return;
+    }
+    *cur = now;
+    if let Some(notify) = NOTIFY_COPYING.get() {
+        notify(&cur);
+    }
+}
 /// One enrichment at a time (the watcher, or `refresh` from the page).
 static ENRICHING: Mutex<()> = Mutex::new(());
 /// One achievements update at a time (after a session, and the pass at start).
@@ -254,6 +278,7 @@ pub fn plugin<R: Runtime>() -> TauriPlugin<R> {
             recap,
             programs,
             set_program,
+            copying,
             collections::lists,
             collections::list_create,
             collections::list_rename,
@@ -268,6 +293,10 @@ pub fn plugin<R: Runtime>() -> TauriPlugin<R> {
             let lists_app = app.clone();
             let _ = collections::NOTIFY.set(Box::new(move |lists| {
                 let _ = lists_app.emit("lists", lists);
+            }));
+            let copying_app = app.clone();
+            let _ = NOTIFY_COPYING.set(Box::new(move |list| {
+                let _ = copying_app.emit("copying", list);
             }));
             let _ = NOTIFY.set(Box::new(move |games| {
                 let _ = app.emit("library", games);
@@ -352,6 +381,12 @@ fn set_exe(id: &str, path: PathBuf) -> Result<Game, String> {
     let g = g.clone();
     changed(s);
     Ok(g)
+}
+
+/// Row D5: the new folders still being written, with their size so far (the `copying` event sends changes).
+#[tauri::command]
+fn copying() -> Vec<Copying> {
+    COPYING.lock().unwrap_or_else(|e| e.into_inner()).clone()
 }
 
 /// Checks the games folder now instead of at the next 30 s tick. Returns the list as it is.
@@ -957,6 +992,17 @@ fn tick(w: &mut Watch, root: &Path, running: &dyn Fn() -> bool) -> Tick {
         let names: Vec<_> = p.waiting.iter().filter_map(|f| f.file_name()).map(|n| n.to_string_lossy()).collect();
         log(&format!("waiting for {} to be quiet for {} s", names.join(", "), quiet().as_secs()));
     }
+    // row D5: Home's "Copying" tiles, each with its size so far (a walk of only the folders still being written)
+    set_copying(
+        p.waiting
+            .iter()
+            .map(|f| Copying {
+                name: f.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default(),
+                folder: f.clone(),
+                bytes: scan::folder_bytes(f),
+            })
+            .collect(),
+    );
     w.seen = Some(seen);
     w.waiting = !p.waiting.is_empty();
     enrich_new(w, running);

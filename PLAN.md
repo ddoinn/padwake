@@ -521,3 +521,8 @@ with `ch-night/design/ps5/` keyframes; fix what differs. No new hues, icons or m
 
 A folder in the games root that isn't quiet yet shows as a grey tile at the row's end, "Copying · <size>", growing as
 it's written, until it joins as a game. Nothing to launch on it.
+- Done 2026-11-30: each pass sets `library|copying` ([{name, folder, bytes}], the `copying` event on a change) from
+  the folders still waiting to be quiet, sized by `scan::folder_bytes`. Home puts them before Game Library as a darker
+  placeholder tile with a dimmed name; the hero says "Copying · 18.4 GB" with no Play or •••; A and Options do
+  nothing. `cargo test --lib --locked` (149) and `tools/app/checks/copying.json` (8 asserts) pass; art-tint,
+  launch-screen and lists still pass.

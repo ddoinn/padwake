@@ -80,6 +80,9 @@ export const host = {
     // Change Program (row D2), folder games only: the exes in its folder [{path, size}], biggest first; setProgram
     // starts it from one of them from now on (the game gets exeChosen, and scans keep it) and resolves with the game
     programs: id => call('library', 'programs', { id }),
+    // row D5: new folders in the games folder still being written [{name, folder, bytes}]; the `copying` event sends
+    // the list again as it changes (each pass, every 30 s), and a folder leaves it when it joins as a game
+    copying: () => call('library', 'copying'),
     setProgram: (id, path) => call('library', 'set_program', { id, path }),
     // your own lists (row B3), shared by everyone on the PC: [{id, name, games: [game ids, in the order added],
     // createdAt}], oldest first. A list keeps a game whose folder is gone. Names are trimmed, up to 32 characters and
@@ -233,6 +236,8 @@ let mockRunning = null;
 // the next launch fails as the host's would (tests: window.__mock.failLaunch(how)): 'admin' (a declined administrator
 // prompt) or 'error' reject the launch; 'quit' starts it and ends it by itself at once, as `failed`, recording nothing
 let mockFailNext = null;
+// row D5: folders still being copied (tests: window.__mock.copying(list) sends a new list as the host's `copying`)
+const mockCopying = [];
 let mockSession = null;
 // what the page told the host for the session log (tools/app/checks/play-log.json): launches with `from`, top screens
 const mockPlayLog = { launches: [], screens: [] };
@@ -481,6 +486,7 @@ const MOCK = {
       emit('library', mockLibrary);
       return g;
     },
+    copying: () => mockCopying,
     // Change Program (row D2): a folder game's exe, a bigger copy under a "Windows 7 fix" folder and a small launcher
     programs: ({ id }) => {
       const g = mockLibrary.find(x => x.id === id);
@@ -896,6 +902,7 @@ if (isMock) window.__mock.system = mockSystem; // Settings tests read the power 
 if (isMock) window.__mock.cloud = mockCloud; // update and backup tests
 if (isMock) window.__mock.users = mockUsers; // users tests
 if (isMock) window.__mock.failLaunch = how => { mockFailNext = how; }; // launch-failure tests
+if (isMock) window.__mock.copying = list => { mockCopying.splice(0, mockCopying.length, ...list); emit('copying', mockCopying); }; // row D5
 if (isMock) window.__mock.guideOverGame = mockGuideOverGame; // Control Center tests: Guide over a running game
 if (isMock) window.__mock.playLog = mockPlayLog; // the session log's launch places and top screens
 if (isMock) window.__mock.recaps = mockRecaps; // recap tests: each user's log
